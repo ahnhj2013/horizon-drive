@@ -1,0 +1,1072 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>HORIZON DRIVE - Online 3D Driving</title>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="/socket.io/socket.io.js"></script>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; -webkit-user-select: none; }
+    html, body { width: 100%; height: 100%; overflow: hidden; background: #0f172a; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; color: #fff; touch-action: none; }
+    #game-canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+
+    /* 상단 HUD */
+    .hud-top {
+      position: fixed; top: 12px; left: 12px; right: 12px;
+      display: flex; justify-content: space-between; align-items: flex-start;
+      pointer-events: none; z-index: 10; gap: 8px; flex-wrap: wrap;
+    }
+    .hud-panel {
+      background: rgba(15, 23, 42, 0.68); backdrop-filter: blur(8px);
+      border: 1px solid rgba(255, 255, 255, 0.16); border-radius: 14px;
+      padding: 8px 14px; pointer-events: auto; display: flex; align-items: center; gap: 12px;
+    }
+    .stat-box { text-align: center; }
+    .stat-label { font-size: 10px; color: #94a3b8; letter-spacing: 0.5px; }
+    .stat-val { font-size: 18px; font-weight: 800; font-variant-numeric: tabular-nums; }
+    .stat-val.gold { color: #fbbf24; }
+    .stat-val.cyan { color: #38bdf8; }
+    .stat-val.green { color: #4ade80; }
+
+    .btn-row { display: flex; gap: 6px; flex-wrap: wrap; pointer-events: auto; }
+    .hud-btn {
+      background: rgba(15, 23, 42, 0.75); backdrop-filter: blur(8px);
+      border: 1px solid rgba(255, 255, 255, 0.2); color: #fff;
+      padding: 8px 12px; border-radius: 12px; font-size: 13px; font-weight: 700;
+      cursor: pointer; transition: 0.15s;
+    }
+    .hud-btn:active { transform: scale(0.95); }
+    .hud-btn.active { background: #2563eb; border-color: #60a5fa; box-shadow: 0 0 12px rgba(59,130,246,0.6); }
+
+    /* 토스트 알림 */
+    #toast {
+      position: fixed; top: 82px; left: 50%; transform: translateX(-50%) translateY(-20px);
+      background: rgba(16, 185, 129, 0.92); color: #fff; padding: 10px 20px;
+      border-radius: 999px; font-weight: 700; font-size: 14px; opacity: 0;
+      pointer-events: none; transition: 0.3s; z-index: 40; text-align: center;
+      box-shadow: 0 8px 24px rgba(0,0,0,0.35);
+    }
+    #toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+
+    /* 모바일 조작 패드 */
+    .controls-bottom {
+      position: fixed; bottom: 20px; left: 16px; right: 16px;
+      display: flex; justify-content: space-between; align-items: flex-end;
+      pointer-events: none; z-index: 15;
+    }
+    .ctrl-group { display: flex; gap: 12px; pointer-events: auto; }
+    .ctrl-btn {
+      width: 72px; height: 72px; border-radius: 50%;
+      background: rgba(15, 23, 42, 0.58); backdrop-filter: blur(6px);
+      border: 2px solid rgba(255, 255, 255, 0.3); color: #fff;
+      font-size: 24px; font-weight: 800; display: flex; align-items: center; justify-content: center;
+      cursor: pointer; touch-action: none;
+    }
+    .ctrl-btn.pressed { background: rgba(59, 130, 246, 0.78); transform: scale(0.94); border-color: #fff; }
+    .pedal-btn {
+      width: 68px; height: 96px; border-radius: 18px;
+      font-size: 13px; flex-direction: column; gap: 4px;
+    }
+    .pedal-gas { background: rgba(16, 185, 129, 0.55); border-color: rgba(110, 231, 183, 0.6); }
+    .pedal-brake { background: rgba(239, 68, 68, 0.55); border-color: rgba(252, 165, 165, 0.6); height: 74px; }
+
+    /* 모달 공통 */
+    .modal-backdrop {
+      position: fixed; inset: 0; background: rgba(2, 6, 23, 0.78); backdrop-filter: blur(6px);
+      display: none; align-items: center; justify-content: center; z-index: 50; padding: 16px;
+    }
+    .modal-backdrop.open { display: flex; }
+    .modal {
+      width: 100%; max-width: 520px; max-height: 86vh; overflow-y: auto;
+      background: #1e293b; border: 1px solid rgba(255,255,255,0.15);
+      border-radius: 20px; padding: 20px; box-shadow: 0 20px 50px rgba(0,0,0,0.5);
+    }
+    .modal-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px; }
+    .modal-title { font-size: 19px; font-weight: 800; }
+    .close-btn { background: rgba(255,255,255,0.1); border: none; color: #fff; width: 32px; height: 32px; border-radius: 50%; font-size: 18px; cursor: pointer; }
+
+    .section-title { font-size: 13px; font-weight: 700; color: #94a3b8; margin: 14px 0 8px; }
+    .grid-2 { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; }
+    .grid-3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+    .grid-4 { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+
+    .card-btn {
+      background: #0f172a; border: 1px solid rgba(255,255,255,0.12); color: #fff;
+      border-radius: 12px; padding: 10px; text-align: left; cursor: pointer; transition: 0.15s;
+    }
+    .card-btn.selected { border-color: #38bdf8; background: rgba(56, 189, 248, 0.16); }
+    .card-btn h4 { font-size: 14px; margin-bottom: 3px; }
+    .card-btn p { font-size: 11px; color: #94a3b8; }
+
+    .color-dot {
+      height: 36px; border-radius: 10px; border: 2px solid rgba(255,255,255,0.2); cursor: pointer;
+    }
+    .color-dot.selected { border-color: #fff; transform: scale(1.06); box-shadow: 0 0 10px rgba(255,255,255,0.6); }
+
+    .input-box {
+      width: 100%; padding: 11px 14px; border-radius: 12px; border: 1px solid rgba(255,255,255,0.2);
+      background: #0f172a; color: #fff; font-size: 14px; margin-bottom: 10px;
+    }
+    .primary-btn {
+      width: 100%; padding: 12px; border-radius: 12px; border: none;
+      background: #2563eb; color: #fff; font-size: 15px; font-weight: 800; cursor: pointer;
+    }
+    .primary-btn.secondary { background: #334155; margin-top: 8px; }
+
+    .list-item {
+      display: flex; justify-content: space-between; align-items: center;
+      background: #0f172a; padding: 10px 12px; border-radius: 12px; margin-bottom: 8px;
+      border: 1px solid rgba(255,255,255,0.08); font-size: 13px;
+    }
+    .badge { padding: 3px 8px; border-radius: 999px; font-size: 11px; font-weight: 700; background: #334155; }
+    .badge.done { background: #059669; }
+
+    /* 로그인 시작 화면 */
+    #auth-screen {
+      position: fixed; inset: 0; z-index: 60;
+      background: linear-gradient(135deg, rgba(15,23,42,0.92), rgba(30,41,59,0.88));
+      display: flex; align-items: center; justify-content: center; padding: 20px;
+    }
+    .auth-card {
+      width: 100%; max-width: 380px; background: #1e293b; border-radius: 22px;
+      padding: 26px; border: 1px solid rgba(255,255,255,0.16); text-align: center;
+      box-shadow: 0 24px 60px rgba(0,0,0,0.55);
+    }
+    .auth-card h1 { font-size: 26px; font-weight: 900; margin-bottom: 6px; background: linear-gradient(90deg, #38bdf8, #818cf8); -webkit-background-clip: text; -webkit-text-fill-color: transparent; }
+    .auth-card p { font-size: 13px; color: #94a3b8; margin-bottom: 18px; }
+    .status-pill { font-size: 11px; padding: 4px 10px; border-radius: 999px; display: inline-block; margin-bottom: 14px; background: rgba(56,189,248,0.18); color: #7dd3fc; }
+  </style>
+</head>
+<body>
+  <canvas id="game-canvas"></canvas>
+  <div id="toast">알림</div>
+
+  <!-- 로그인 / 회원가입 화면 -->
+  <div id="auth-screen">
+    <div class="auth-card">
+      <h1>HORIZON DRIVE</h1>
+      <p>전 세계 풍경을 달리는 3D 온라인 타임어택 드라이빙</p>
+      <div id="db-status" class="status-pill">연결 확인 중...</div>
+      <input id="auth-user" class="input-box" placeholder="닉네임 (예: hajun)" maxlength="16" />
+      <input id="auth-pass" class="input-box" type="password" placeholder="비밀번호" maxlength="20" />
+      <button class="primary-btn" onclick="handleAuth('login')">로그인 / 시작하기</button>
+      <button class="primary-btn secondary" onclick="handleAuth('signup')">새 계정 만들기</button>
+    </div>
+  </div>
+
+  <!-- 상단 HUD -->
+  <div class="hud-top">
+    <div class="hud-panel">
+      <div class="stat-box">
+        <div class="stat-label">SPEED</div>
+        <div class="stat-val cyan"><span id="hud-speed">0</span> <small style="font-size:11px">km/h</small></div>
+      </div>
+      <div class="stat-box">
+        <div class="stat-label">DIST</div>
+        <div class="stat-val"><span id="hud-dist">0.00</span> <small style="font-size:11px">km</small></div>
+      </div>
+      <div class="stat-box">
+        <div class="stat-label">TIME</div>
+        <div class="stat-val"><span id="hud-time">0.0</span><small style="font-size:11px">s</small></div>
+      </div>
+      <div class="stat-box">
+        <div class="stat-label">POINT</div>
+        <div class="stat-val gold" id="hud-points">0 P</div>
+      </div>
+      <div class="stat-box">
+        <div class="stat-label">ONLINE</div>
+        <div class="stat-val green" id="hud-online">1</div>
+      </div>
+    </div>
+
+    <div class="btn-row">
+      <button id="btn-auto" class="hud-btn" onclick="toggleAutopilot()">🤖 자율주행 OFF</button>
+      <button class="hud-btn" onclick="cycleCamera()">📷 시점</button>
+      <button class="hud-btn" onclick="openModal('world-modal')">🌍 장소/계절</button>
+      <button class="hud-btn" onclick="openModal('garage-modal')">🚗 차고</button>
+      <button class="hud-btn" onclick="openModal('mission-modal')">🎯 미션</button>
+      <button class="hud-btn" onclick="openModal('rank-modal')">🏆 랭킹</button>
+      <button class="hud-btn" onclick="resetRun()">🔄 재시작</button>
+    </div>
+  </div>
+
+  <!-- 모바일 터치 컨트롤 -->
+  <div class="controls-bottom">
+    <div class="ctrl-group">
+      <button id="btn-left" class="ctrl-btn">◀</button>
+      <button id="btn-right" class="ctrl-btn">▶</button>
+    </div>
+    <div class="ctrl-group" style="align-items:flex-end;">
+      <button id="btn-brake" class="ctrl-btn pedal-btn pedal-brake"><span>🛑</span><span>브레이크</span></button>
+      <button id="btn-gas" class="ctrl-btn pedal-btn pedal-gas"><span>⚡</span><span>가속</span></button>
+    </div>
+  </div>
+
+  <!-- 장소 & 계절 모달 -->
+  <div id="world-modal" class="modal-backdrop">
+    <div class="modal">
+      <div class="modal-header">
+        <div class="modal-title">🌍 주행 장소 & 계절 선택</div>
+        <button class="close-btn" onclick="closeModal('world-modal')">✕</button>
+      </div>
+      <div class="section-title">주행 장소 (변경 시 기록 초기화)</div>
+      <div id="location-grid" class="grid-2"></div>
+      <div class="section-title">계절 / 분위기</div>
+      <div id="season-grid" class="grid-4"></div>
+    </div>
+  </div>
+
+  <!-- 차고 모달 -->
+  <div id="garage-modal" class="modal-backdrop">
+    <div class="modal">
+      <div class="modal-header">
+        <div class="modal-title">🚗 내 차고 & 튜닝 (<span id="garage-pts">0</span> P)</div>
+        <button class="close-btn" onclick="closeModal('garage-modal')">✕</button>
+      </div>
+      <div class="section-title">자동차 모델</div>
+      <div id="car-model-grid" class="grid-2"></div>
+      <div class="section-title">차량 색상 (무료 변경)</div>
+      <div id="color-grid" class="grid-4"></div>
+      <div class="section-title">외관 꾸미기 (각 150 P)</div>
+      <div id="deco-grid" class="grid-3"></div>
+      <div class="section-title">성능 업그레이드 (Lv.1 ~ Lv.10)</div>
+      <div id="upgrade-list"></div>
+    </div>
+  </div>
+
+  <!-- 미션 모달 -->
+  <div id="mission-modal" class="modal-backdrop">
+    <div class="modal">
+      <div class="modal-header">
+        <div class="modal-title">🎯 미션 목록</div>
+        <button class="close-btn" onclick="closeModal('mission-modal')">✕</button>
+      </div>
+      <p style="font-size:12px; color:#94a3b8; margin-bottom:12px;">주행 중 조건을 달성하면 자동으로 포인트가 지급됩니다. (매 1km 주행 시 +30 P 기본 지급)</p>
+      <div id="mission-list"></div>
+    </div>
+  </div>
+
+  <!-- 온라인 랭킹 모달 -->
+  <div id="rank-modal" class="modal-backdrop">
+    <div class="modal">
+      <div class="modal-header">
+        <div class="modal-title">🏆 온라인 타임어택 랭킹</div>
+        <button class="close-btn" onclick="closeModal('rank-modal')">✕</button>
+      </div>
+      <div style="display:flex; gap:8px; margin-bottom:12px;">
+        <select id="rank-loc" class="input-box" style="margin:0;" onchange="loadLeaderboard()"></select>
+        <select id="rank-dist" class="input-box" style="margin:0; width:120px;" onchange="loadLeaderboard()">
+          <option value="1">1 km</option>
+          <option value="3">3 km</option>
+          <option value="5">5 km</option>
+        </select>
+      </div>
+      <div id="rank-list">불러오는 중...</div>
+    </div>
+  </div>
+
+<script>
+/* =========================================================
+   1. SUPABASE & SOCKET.IO 설정
+========================================================= */
+const SUPABASE_URL = "https://xnzfgrypsqokwtogvvvm.supabase.co";
+const SUPABASE_ANON_KEY = "sb_publishable_ovajP0TwCPuQxWhCjCVD3g_zc84GEFM";
+
+let sb = null;
+let isOnline = false;
+if (SUPABASE_URL.startsWith("https://") && !SUPABASE_ANON_KEY.includes("여기에_")) {
+  sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+  isOnline = true;
+}
+document.getElementById("db-status").textContent = isOnline
+  ? "🌐 Supabase + Render 온라인 연동 준비됨"
+  : "💾 로컬 테스트 모드 (Anon Key 입력 시 DB 연동)";
+
+const socket = typeof io !== "undefined" ? io() : null;
+
+/* =========================================================
+   2. 게임 데이터 정의
+========================================================= */
+const LOCATIONS = {
+  city:     { name: "도시", icon: "🏙️", desc: "빌딩 숲과 가로등이 빛나는 도심", roadColor: 0x334155, ground: 0x1e293b, curve: 18, curveFreq: 0.008, hill: 0.8, hillFreq: 0.01 },
+  country:  { name: "시골", icon: "🌾", desc: "한적한 들판과 완만한 언덕길", roadColor: 0x475569, ground: 0x4d7c0f, curve: 28, curveFreq: 0.011, hill: 4.5, hillFreq: 0.012 },
+  mountain: { name: "산", icon: "⛰️", desc: "굽이치는 산악 와인딩 도로", roadColor: 0x3f3f46, ground: 0x166534, curve: 42, curveFreq: 0.016, hill: 11.0, hillFreq: 0.013 },
+  coast:    { name: "바닷가 도로", icon: "🌊", desc: "오른쪽에 푸른 바다가 펼쳐진 해안길", roadColor: 0x475569, ground: 0xd97706, curve: 24, curveFreq: 0.01, hill: 2.0, hillFreq: 0.01, water: true },
+  moon:     { name: "달", icon: "🌙", desc: "저중력 크레이터와 별빛 우주 도로", roadColor: 0x64748b, ground: 0x475569, curve: 30, curveFreq: 0.009, hill: 6.0, hillFreq: 0.018, space: true },
+  himalaya: { name: "히말라야 산", icon: "🏔️", desc: "만년설이 덮인 초고도 설산 코스", roadColor: 0x94a3b8, ground: 0xe2e8f0, curve: 45, curveFreq: 0.015, hill: 15.0, hillFreq: 0.011, snowAlways: true },
+  island:   { name: "섬", icon: "🏝️", desc: "에메랄드빛 바다 위 열대 섬 도로", roadColor: 0x52525b, ground: 0xfde047, curve: 26, curveFreq: 0.011, hill: 3.5, hillFreq: 0.014, water: true, islandWater: true }
+};
+
+const SEASONS = {
+  spring: { name: "봄", icon: "🌸", sky: 0xfbcfe8, fog: 0xfce7f3, tree: 0xf472b6, particle: 0xf9a8d4 },
+  summer: { name: "여름", icon: "☀️", sky: 0x38bdf8, fog: 0x7dd3fc, tree: 0x16a34a, particle: null },
+  autumn: { name: "가을", icon: "🍁", sky: 0xfb923c, fog: 0xfdba74, tree: 0xea580c, particle: 0xf97316 },
+  winter: { name: "겨울", icon: "❄️", sky: 0xcbd5e1, fog: 0xe2e8f0, tree: 0xe2e8f0, particle: 0xffffff }
+};
+
+const CAR_MODELS = {
+  sedan:  { name: "클래식 세단", price: 0,    maxSpd: 140, accel: 1.0,  handling: 1.0,  desc: "균형 잡힌 기본 차량" },
+  suv:    { name: "오프로드 SUV", price: 300,  maxSpd: 155, accel: 1.1,  handling: 1.25, desc: "산악·험로 안정성 특화" },
+  sports: { name: "스포츠 쿠페", price: 800,  maxSpd: 195, accel: 1.35, handling: 1.2,  desc: "날렵한 고속 주행" },
+  cyber:  { name: "사이버 트럭", price: 1500, maxSpd: 215, accel: 1.55, handling: 1.3,  desc: "미래형 각진 바디와 네온" },
+  hyper:  { name: "하이퍼 GT",   price: 3000, maxSpd: 260, accel: 1.8,  handling: 1.45, desc: "최강 타임어택 머신" }
+};
+
+const COLORS = ["#ef4444", "#3b82f6", "#f8fafc", "#18181b", "#eab308", "#10b981", "#a855f7", "#f97316"];
+
+const MISSIONS = [
+  { id: "dist_1", title: "첫 드라이브", desc: "한 번에 1km 주행 달성", reward: 100, check: s => s.distKm >= 1 },
+  { id: "dist_3", title: "장거리 여행자", desc: "한 번에 3km 주행 달성", reward: 250, check: s => s.distKm >= 3 },
+  { id: "dist_5", title: "끝없는 지평선", desc: "한 번에 5km 주행 달성", reward: 500, check: s => s.distKm >= 5 },
+  { id: "spd_130", title: "바람을 가르다", desc: "시속 130km/h 돌파", reward: 150, check: s => s.speedKmh >= 130 },
+  { id: "spd_200", title: "초고속 질주", desc: "시속 200km/h 돌파", reward: 350, check: s => s.speedKmh >= 200 },
+  { id: "moon_1", title: "달 착륙선", desc: "달에서 1km 주행 완료", reward: 250, check: s => s.loc === "moon" && s.distKm >= 1 },
+  { id: "hima_2", title: "설산 정복자", desc: "히말라야 산에서 2km 주행", reward: 300, check: s => s.loc === "himalaya" && s.distKm >= 2 },
+  { id: "manual_1", title: "베스트 드라이버", desc: "자율주행 없이 1km 완주", reward: 200, check: s => !s.usedAuto && s.distKm >= 1 }
+];
+
+/* =========================================================
+   3. 유저 상태 및 인증/저장
+========================================================= */
+let user = {
+  username: "guest",
+  password: "",
+  points: 200,
+  unlocked_cars: ["sedan"],
+  current_car: "sedan",
+  car_color: "#ef4444",
+  decorations: { spoiler: false, neon: false, stripe: false },
+  upgrades: { speed: 1, accel: 1, handling: 1 },
+  completed_missions: []
+};
+let loggedIn = false;
+
+async function handleAuth(mode) {
+  const username = document.getElementById("auth-user").value.trim();
+  const password = document.getElementById("auth-pass").value.trim();
+  if (!username || !password) return showToast("닉네임과 비밀번호를 입력해주세요!");
+
+  if (isOnline) {
+    try {
+      if (mode === "signup") {
+        const { data: existing } = await sb.from("drive_users").select("username").eq("username", username).maybeSingle();
+        if (existing) return showToast("이미 사용 중인 닉네임입니다.");
+        const newUser = { ...user, username, password };
+        const { error } = await sb.from("drive_users").insert([newUser]);
+        if (error) throw error;
+        user = newUser;
+        showToast(`${username}님 환영합니다! (+200 P 지급)`);
+      } else {
+        const { data, error } = await sb.from("drive_users").select("*").eq("username", username).eq("password", password).maybeSingle();
+        if (error) throw error;
+        if (!data) return showToast("닉네임 또는 비밀번호가 일치하지 않습니다.");
+        user = data;
+        showToast(`${username}님 로그인 성공!`);
+      }
+    } catch (err) {
+      console.error(err);
+      return showToast("DB 오류: " + (err.message || "연결 실패"));
+    }
+  } else {
+    const key = "hdrive_user_" + username;
+    const saved = localStorage.getItem(key);
+    if (mode === "signup") {
+      if (saved) return showToast("이미 존재하는 로컬 닉네임입니다.");
+      user = { ...user, username, password };
+      localStorage.setItem(key, JSON.stringify(user));
+      showToast(`${username}님 로컬 계정 생성 완료!`);
+    } else {
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (parsed.password !== password) return showToast("비밀번호가 틀렸습니다.");
+        user = parsed;
+      } else {
+        user = { ...user, username, password };
+        localStorage.setItem(key, JSON.stringify(user));
+      }
+      showToast(`${username}님 시작합니다!`);
+    }
+  }
+
+  loggedIn = true;
+  document.getElementById("auth-screen").style.display = "none";
+  rebuildCarMesh();
+  updateHUD();
+  resetRun();
+
+  if (socket) {
+    socket.emit("join", {
+      username: user.username,
+      loc: currentLoc,
+      car: user.current_car,
+      color: user.car_color
+    });
+  }
+}
+
+async function saveUserData() {
+  if (isOnline) {
+    await sb.from("drive_users").update({
+      points: user.points,
+      unlocked_cars: user.unlocked_cars,
+      current_car: user.current_car,
+      car_color: user.car_color,
+      decorations: user.decorations,
+      upgrades: user.upgrades,
+      completed_missions: user.completed_missions,
+      updated_at: new Date().toISOString()
+    }).eq("username", user.username);
+  } else {
+    localStorage.setItem("hdrive_user_" + user.username, JSON.stringify(user));
+  }
+}
+
+async function saveRecord(distanceKm, timeSec) {
+  const rec = {
+    username: user.username,
+    location: currentLoc,
+    distance_km: distanceKm,
+    time_sec: Number(timeSec.toFixed(2)),
+    car_model: CAR_MODELS[user.current_car].name
+  };
+  if (isOnline) {
+    await sb.from("drive_records").insert([rec]);
+  } else {
+    const list = JSON.parse(localStorage.getItem("hdrive_records") || "[]");
+    list.push(rec);
+    localStorage.setItem("hdrive_records", JSON.stringify(list));
+  }
+  showToast(`🏁 ${distanceKm}km 완주! ${rec.time_sec}초 기록 등록!`);
+}
+
+/* =========================================================
+   4. THREE.JS 3D 월드 & 도로/풍경 생성
+========================================================= */
+const canvas = document.getElementById("game-canvas");
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: "high-performance" });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.setSize(window.innerWidth, window.innerHeight);
+
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(65, window.innerWidth / window.innerHeight, 0.2, 420);
+
+scene.add(new THREE.HemisphereLight(0xffffff, 0x334155, 0.9));
+const dirLight = new THREE.DirectionalLight(0xffffff, 0.9);
+dirLight.position.set(40, 80, 30);
+scene.add(dirLight);
+
+let currentLoc = "coast";
+let currentSeason = "summer";
+
+function getRoadX(z) {
+  const l = LOCATIONS[currentLoc];
+  return Math.sin(z * l.curveFreq) * l.curve + Math.cos(z * l.curveFreq * 0.45) * (l.curve * 0.4);
+}
+function getRoadY(z) {
+  const l = LOCATIONS[currentLoc];
+  return Math.sin(z * l.hillFreq) * l.hill + Math.cos(z * l.hillFreq * 0.5) * (l.hill * 0.35);
+}
+
+const ROAD_SEGS = 110;
+const SEG_LEN = 3.2;
+const ROAD_HALF_W = 6.0;
+
+const roadGeo = new THREE.BufferGeometry();
+const roadPositions = new Float32Array((ROAD_SEGS + 1) * 2 * 3);
+const roadIndices = [];
+for (let i = 0; i < ROAD_SEGS; i++) {
+  const a = i * 2, b = i * 2 + 1, c = (i + 1) * 2, d = (i + 1) * 2 + 1;
+  roadIndices.push(a, c, b, b, c, d);
+}
+roadGeo.setAttribute("position", new THREE.BufferAttribute(roadPositions, 3));
+roadGeo.setIndex(roadIndices);
+const roadMat = new THREE.MeshLambertMaterial({ color: 0x475569, side: THREE.DoubleSide });
+scene.add(new THREE.Mesh(roadGeo, roadMat));
+
+const dashGroup = new THREE.Group();
+const dashMat = new THREE.MeshBasicMaterial({ color: 0xfacc15 });
+const dashGeo = new THREE.BoxGeometry(0.25, 0.06, 2.2);
+const dashes = [];
+for (let i = 0; i < 45; i++) {
+  const m = new THREE.Mesh(dashGeo, dashMat);
+  dashGroup.add(m);
+  dashes.push(m);
+}
+scene.add(dashGroup);
+
+const groundMesh = new THREE.Mesh(new THREE.PlaneGeometry(900, 900), new THREE.MeshLambertMaterial({ color: 0x4d7c0f }));
+groundMesh.rotation.x = -Math.PI / 2;
+scene.add(groundMesh);
+
+const waterMesh = new THREE.Mesh(
+  new THREE.PlaneGeometry(900, 900),
+  new THREE.MeshLambertMaterial({ color: 0x0284c7, transparent: true, opacity: 0.85 })
+);
+waterMesh.rotation.x = -Math.PI / 2;
+waterMesh.visible = false;
+scene.add(waterMesh);
+
+const earthMesh = new THREE.Mesh(new THREE.SphereGeometry(22, 24, 24), new THREE.MeshBasicMaterial({ color: 0x3b82f6 }));
+earthMesh.visible = false;
+scene.add(earthMesh);
+
+const propGroup = new THREE.Group();
+scene.add(propGroup);
+let props = [];
+
+function createPropMesh(loc, season) {
+  const g = new THREE.Group();
+  const sCol = SEASONS[season].tree;
+  if (loc === "city") {
+    const h = 12 + Math.random() * 28, w = 5 + Math.random() * 6;
+    const b = new THREE.Mesh(new THREE.BoxGeometry(w, h, w), new THREE.MeshLambertMaterial({ color: Math.random() > 0.5 ? 0x334155 : 0x475569 }));
+    b.position.y = h / 2; g.add(b);
+    const win = new THREE.Mesh(new THREE.BoxGeometry(w + 0.2, h * 0.7, w * 0.6), new THREE.MeshBasicMaterial({ color: Math.random() > 0.5 ? 0xfef08a : 0x38bdf8 }));
+    win.position.y = h * 0.52; g.add(win);
+  } else if (loc === "moon") {
+    const r = 1.5 + Math.random() * 3.5;
+    const rock = new THREE.Mesh(new THREE.DodecahedronGeometry(r, 0), new THREE.MeshLambertMaterial({ color: 0x94a3b8 }));
+    rock.position.y = r * 0.5; g.add(rock);
+  } else if (loc === "himalaya") {
+    const h = 16 + Math.random() * 24;
+    const peak = new THREE.Mesh(new THREE.ConeGeometry(8 + Math.random() * 6, h, 5), new THREE.MeshLambertMaterial({ color: 0xf1f5f9 }));
+    peak.position.y = h / 2 - 2; g.add(peak);
+  } else if (loc === "coast" || loc === "island") {
+    const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.25, 0.4, 6.5, 6), new THREE.MeshLambertMaterial({ color: 0x92400e }));
+    trunk.position.y = 3.2; g.add(trunk);
+    const crown = new THREE.Mesh(new THREE.ConeGeometry(2.6, 2.0, 6), new THREE.MeshLambertMaterial({ color: season === "winter" ? 0xe2e8f0 : 0x15803d }));
+    crown.position.y = 6.8; g.add(crown);
+  } else {
+    const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.45, 3, 6), new THREE.MeshLambertMaterial({ color: 0x78350f }));
+    trunk.position.y = 1.5; g.add(trunk);
+    const leaves = new THREE.Mesh(loc === "mountain" ? new THREE.ConeGeometry(2.2, 6, 6) : new THREE.SphereGeometry(2.3, 7, 7), new THREE.MeshLambertMaterial({ color: sCol }));
+    leaves.position.y = loc === "mountain" ? 5.2 : 4.2; g.add(leaves);
+  }
+  return g;
+}
+
+function rebuildScenery() {
+  while (propGroup.children.length) propGroup.remove(propGroup.children[0]);
+  props = [];
+  const l = LOCATIONS[currentLoc];
+  const s = SEASONS[currentSeason];
+  scene.background = new THREE.Color(l.space ? 0x020617 : (l.snowAlways ? 0xcbd5e1 : s.sky));
+  scene.fog = new THREE.Fog(l.space ? 0x020617 : (l.snowAlways ? 0xe2e8f0 : s.fog), 45, 290);
+  roadMat.color.setHex(l.roadColor);
+  groundMesh.material.color.setHex(currentSeason === "winter" && !l.space ? 0xe2e8f0 : l.ground);
+  waterMesh.visible = !!l.water;
+  earthMesh.visible = !!l.space;
+
+  for (let i = 0; i < 75; i++) {
+    const mesh = createPropMesh(currentLoc, currentSeason);
+    const z = car.z - i * 4.5;
+    placeProp(mesh, z);
+    propGroup.add(mesh);
+    props.push({ mesh, z });
+  }
+  updateParticlesColor();
+}
+
+function placeProp(mesh, z) {
+  const l = LOCATIONS[currentLoc];
+  let side = Math.random() > 0.5 ? 1 : -1;
+  if (currentLoc === "coast") side = -1;
+  const offset = (l.name === "도시" ? 13 : 10) + Math.random() * 24;
+  mesh.position.set(getRoadX(z) + side * offset, getRoadY(z) - 0.5, z);
+}
+
+const pCount = 350;
+const pGeo = new THREE.BufferGeometry();
+const pPos = new Float32Array(pCount * 3);
+for (let i = 0; i < pCount; i++) {
+  pPos[i * 3] = (Math.random() - 0.5) * 90;
+  pPos[i * 3 + 1] = Math.random() * 40;
+  pPos[i * 3 + 2] = (Math.random() - 0.5) * 120;
+}
+pGeo.setAttribute("position", new THREE.BufferAttribute(pPos, 3));
+const pMat = new THREE.PointsMaterial({ color: 0xffffff, size: 0.55, transparent: true, opacity: 0.85 });
+const particles = new THREE.Points(pGeo, pMat);
+scene.add(particles);
+
+function updateParticlesColor() {
+  const l = LOCATIONS[currentLoc], s = SEASONS[currentSeason];
+  if (l.space) { particles.visible = true; pMat.color.setHex(0xffffff); pMat.size = 0.7; }
+  else if (l.snowAlways || s.particle) { particles.visible = true; pMat.color.setHex(l.snowAlways ? 0xffffff : s.particle); pMat.size = 0.6; }
+  else { particles.visible = false; }
+}
+
+/* =========================================================
+   5. 자동차 3D 모델 & 실시간 멀티플레이어 차량
+========================================================= */
+function buildSimpleCar(model, colorHex, decorations) {
+  const g = new THREE.Group();
+  const bodyMat = new THREE.MeshLambertMaterial({ color: new THREE.Color(colorHex) });
+  const glassMat = new THREE.MeshLambertMaterial({ color: 0x0f172a });
+  const wheelMat = new THREE.MeshLambertMaterial({ color: 0x111827 });
+
+  let bodyH = 0.7, bodyL = 4.2, bodyW = 2.0, cabinH = 0.65, cabinL = 2.1;
+  if (model === "suv") { bodyH = 0.95; cabinH = 0.85; cabinL = 2.8; }
+  if (model === "sports") { bodyH = 0.55; bodyL = 4.5; cabinH = 0.5; }
+  if (model === "cyber") { bodyH = 0.85; bodyL = 4.8; bodyW = 2.2; cabinH = 0.7; }
+  if (model === "hyper") { bodyH = 0.48; bodyL = 4.7; bodyW = 2.25; cabinH = 0.45; }
+
+  const body = new THREE.Mesh(new THREE.BoxGeometry(bodyW, bodyH, bodyL), bodyMat);
+  body.position.y = 0.55 + bodyH / 2;
+  g.add(body);
+
+  const cabin = new THREE.Mesh(
+    model === "cyber" ? new THREE.ConeGeometry(1.5, cabinH + 0.4, 4) : new THREE.BoxGeometry(bodyW * 0.82, cabinH, cabinL),
+    glassMat
+  );
+  cabin.position.set(0, 0.55 + bodyH + cabinH / 2 - 0.05, 0.15);
+  if (model === "cyber") cabin.rotation.y = Math.PI / 4;
+  g.add(cabin);
+
+  const lightGeo = new THREE.BoxGeometry(0.45, 0.18, 0.1);
+  [-0.65, 0.65].forEach(x => {
+    const tl = new THREE.Mesh(lightGeo, new THREE.MeshBasicMaterial({ color: 0xff2222 }));
+    tl.position.set(x, 0.65 + bodyH * 0.4, bodyL / 2 + 0.02); g.add(tl);
+    const hl = new THREE.Mesh(lightGeo, new THREE.MeshBasicMaterial({ color: 0xfef9c3 }));
+    hl.position.set(x, 0.65 + bodyH * 0.4, -bodyL / 2 - 0.02); g.add(hl);
+  });
+
+  const wheels = [];
+  const wGeo = new THREE.CylinderGeometry(0.42, 0.42, 0.32, 12);
+  wGeo.rotateZ(Math.PI / 2);
+  [[-1.05, 1.3], [1.05, 1.3], [-1.05, -1.3], [1.05, -1.3]].forEach(([x, z]) => {
+    const w = new THREE.Mesh(wGeo, wheelMat);
+    w.position.set(x, 0.42, z);
+    g.add(w);
+    wheels.push(w);
+  });
+
+  const deco = decorations || {};
+  if (deco.spoiler || model === "sports" || model === "hyper") {
+    const sp = new THREE.Mesh(new THREE.BoxGeometry(bodyW * 1.02, 0.12, 0.45), bodyMat);
+    sp.position.set(0, 0.55 + bodyH + 0.35, bodyL / 2 - 0.2); g.add(sp);
+  }
+  if (deco.stripe) {
+    const st = new THREE.Mesh(new THREE.BoxGeometry(0.35, 0.04, bodyL + 0.02), new THREE.MeshBasicMaterial({ color: 0xffffff }));
+    st.position.set(0, 0.55 + bodyH + 0.02, 0); g.add(st);
+  }
+  if (deco.neon || model === "cyber") {
+    const neon = new THREE.Mesh(
+      new THREE.PlaneGeometry(bodyW * 1.2, bodyL * 1.05),
+      new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.55, side: THREE.DoubleSide })
+    );
+    neon.rotation.x = -Math.PI / 2; neon.position.y = 0.08; g.add(neon);
+  }
+  return { group: g, wheels };
+}
+
+const carGroup = new THREE.Group();
+scene.add(carGroup);
+let wheelMeshes = [];
+
+function rebuildCarMesh() {
+  while (carGroup.children.length) carGroup.remove(carGroup.children[0]);
+  const built = buildSimpleCar(user.current_car, user.car_color, user.decorations);
+  carGroup.add(built.group);
+  wheelMeshes = built.wheels;
+}
+
+// 실시간 멀티플레이어 차량 관리
+const otherPlayers = {};
+function upsertOtherPlayer(p) {
+  if (!socket || p.id === socket.id) return;
+  if (!otherPlayers[p.id]) {
+    const built = buildSimpleCar(p.car, p.color, {});
+    scene.add(built.group);
+    otherPlayers[p.id] = { mesh: built.group, data: p };
+  }
+  const op = otherPlayers[p.id];
+  op.data = p;
+  op.mesh.visible = (p.loc === currentLoc);
+  op.mesh.position.set(p.x, p.y, p.z);
+  op.mesh.rotation.y = p.heading;
+}
+
+if (socket) {
+  socket.on("onlineCount", n => { document.getElementById("hud-online").textContent = n; });
+  socket.on("allPlayers", list => { Object.values(list).forEach(upsertOtherPlayer); });
+  socket.on("playerJoined", upsertOtherPlayer);
+  socket.on("playerMoved", upsertOtherPlayer);
+  socket.on("playerLeft", id => {
+    if (otherPlayers[id]) {
+      scene.remove(otherPlayers[id].mesh);
+      delete otherPlayers[id];
+    }
+  });
+}
+
+/* =========================================================
+   6. 주행 물리, 자율주행, 타임어택 & 미션 루프
+========================================================= */
+const car = { x: 0, y: 0, z: 0, speed: 0, heading: 0 };
+const input = { left: false, right: false, gas: false, brake: false };
+let autopilot = false;
+let cameraMode = 0;
+
+let runTime = 0, distMeters = 0, lastBonusKm = 0;
+let passedMilestones = { 1: false, 3: false, 5: false };
+let usedAutoInRun = false;
+
+function resetRun() {
+  car.z = 0; car.x = getRoadX(0); car.y = getRoadY(0);
+  car.speed = 0; car.heading = 0;
+  runTime = 0; distMeters = 0; lastBonusKm = 0;
+  passedMilestones = { 1: false, 3: false, 5: false };
+  usedAutoInRun = autopilot;
+  rebuildScenery();
+  Object.values(otherPlayers).forEach(op => { op.mesh.visible = (op.data.loc === currentLoc); });
+}
+
+function toggleAutopilot() {
+  autopilot = !autopilot;
+  if (autopilot) usedAutoInRun = true;
+  const btn = document.getElementById("btn-auto");
+  btn.textContent = autopilot ? "🤖 자율주행 ON" : "🤖 자율주행 OFF";
+  btn.classList.toggle("active", autopilot);
+}
+
+function cycleCamera() {
+  cameraMode = (cameraMode + 1) % 3;
+  showToast(["📷 3인칭 시점", "📷 보닛 1인칭 시점", "📷 풍경 드론 시점"][cameraMode]);
+}
+
+function updateRoadGeometry() {
+  const baseZ = Math.floor(car.z / SEG_LEN) * SEG_LEN + 18;
+  const pos = roadGeo.attributes.position.array;
+  for (let i = 0; i <= ROAD_SEGS; i++) {
+    const z = baseZ - i * SEG_LEN;
+    const rx = getRoadX(z), ry = getRoadY(z), idx = i * 6;
+    pos[idx] = rx - ROAD_HALF_W; pos[idx + 1] = ry + 0.02; pos[idx + 2] = z;
+    pos[idx + 3] = rx + ROAD_HALF_W; pos[idx + 4] = ry + 0.02; pos[idx + 5] = z;
+  }
+  roadGeo.attributes.position.needsUpdate = true;
+  roadGeo.computeVertexNormals();
+
+  const dashBase = Math.floor(car.z / 7) * 7 + 14;
+  for (let i = 0; i < dashes.length; i++) {
+    const dz = dashBase - i * 7;
+    dashes[i].position.set(getRoadX(dz), getRoadY(dz) + 0.05, dz);
+  }
+}
+
+let lastTime = performance.now();
+let lastNetSend = 0;
+
+function animate(now) {
+  requestAnimationFrame(animate);
+  const dt = Math.min((now - lastTime) / 1000, 0.05);
+  lastTime = now;
+
+  const spec = CAR_MODELS[user.current_car];
+  const maxSpeedUnit = (spec.maxSpd + (user.upgrades.speed - 1) * 12) / 3.6;
+  const accelVal = (18 * spec.accel) + (user.upgrades.accel - 1) * 2.5;
+  const steerPower = (1.85 * spec.handling) + (user.upgrades.handling - 1) * 0.1;
+
+  if (autopilot) {
+    const targetSpd = maxSpeedUnit * 0.68;
+    car.speed += (targetSpd - car.speed) * dt * 1.8;
+    const targetX = getRoadX(car.z - 14);
+    const desiredHeading = Math.atan2(car.x - targetX, 14);
+    car.heading += (desiredHeading - car.heading) * dt * 4.5;
+  } else {
+    if (input.gas) car.speed += accelVal * dt;
+    else if (input.brake) car.speed -= accelVal * 1.8 * dt;
+    else car.speed *= Math.pow(0.985, dt * 60);
+    car.speed = Math.max(-12, Math.min(maxSpeedUnit, car.speed));
+
+    const steerFactor = Math.min(1, Math.abs(car.speed) / 8);
+    if (input.left) car.heading += steerPower * steerFactor * dt;
+    if (input.right) car.heading -= steerPower * steerFactor * dt;
+    car.heading *= Math.pow(0.92, dt * 60);
+  }
+
+  const prevZ = car.z;
+  car.x -= Math.sin(car.heading) * car.speed * dt;
+  car.z -= Math.cos(car.heading) * car.speed * dt;
+
+  const centerX = getRoadX(car.z);
+  const diffX = car.x - centerX;
+  if (Math.abs(diffX) > ROAD_HALF_W + 2.5) {
+    car.x = centerX + Math.sign(diffX) * (ROAD_HALF_W + 2.5);
+    car.speed *= 0.96;
+  }
+
+  car.y = getRoadY(car.z);
+  const pitch = Math.atan2(getRoadY(car.z - 2.5) - car.y, 2.5);
+
+  carGroup.position.set(car.x, car.y, car.z);
+  carGroup.rotation.set(pitch, car.heading, -car.heading * 0.25);
+  wheelMeshes.forEach(w => w.rotation.x -= car.speed * dt * 0.9);
+
+  // 실시간 멀티플레이어 위치 전송 (초당 12회)
+  if (socket && loggedIn && now - lastNetSend > 80) {
+    lastNetSend = now;
+    socket.emit("move", {
+      x: car.x, y: car.y, z: car.z, heading: car.heading,
+      loc: currentLoc, car: user.current_car, color: user.car_color
+    });
+  }
+
+  if (car.speed > 0.5) {
+    runTime += dt;
+    distMeters += Math.max(0, prevZ - car.z);
+  }
+  const distKm = distMeters / 1000;
+  const speedKmh = Math.round(Math.abs(car.speed) * 3.6);
+
+  if (Math.floor(distKm) > lastBonusKm) {
+    lastBonusKm = Math.floor(distKm);
+    user.points += 30;
+    showToast(`🛣️ ${lastBonusKm}km 주행 보너스 +30 P!`);
+    saveUserData();
+  }
+
+  [1, 3, 5].forEach(km => {
+    if (!passedMilestones[km] && distKm >= km) {
+      passedMilestones[km] = true;
+      saveRecord(km, runTime);
+    }
+  });
+
+  const stateSnap = { distKm, speedKmh, loc: currentLoc, usedAuto: usedAutoInRun };
+  MISSIONS.forEach(m => {
+    if (!user.completed_missions.includes(m.id) && m.check(stateSnap)) {
+      user.completed_missions.push(m.id);
+      user.points += m.reward;
+      showToast(`🎯 미션 완료: ${m.title} (+${m.reward} P)`);
+      saveUserData();
+    }
+  });
+
+  updateRoadGeometry();
+  groundMesh.position.set(car.x, car.y - 2.2, car.z - 120);
+  if (waterMesh.visible) waterMesh.position.set(currentLoc === "island" ? car.x : car.x + 430, car.y - 1.5, car.z - 120);
+  if (earthMesh.visible) earthMesh.position.set(car.x + 55, car.y + 65, car.z - 220);
+
+  for (let p of props) {
+    if (p.z > car.z + 25) { p.z -= 75 * 4.5; placeProp(p.mesh, p.z); }
+  }
+
+  if (particles.visible) {
+    particles.position.set(car.x, car.y, car.z - 35);
+    if (!LOCATIONS[currentLoc].space) {
+      const arr = pGeo.attributes.position.array;
+      for (let i = 0; i < pCount; i++) {
+        arr[i * 3 + 1] -= dt * 6;
+        if (arr[i * 3 + 1] < 0) arr[i * 3 + 1] = 38;
+      }
+      pGeo.attributes.position.needsUpdate = true;
+    }
+  }
+
+  if (cameraMode === 0) {
+    camera.position.lerp(new THREE.Vector3(car.x + Math.sin(car.heading) * 9, car.y + 4.3, car.z + Math.cos(car.heading) * 9), 0.14);
+    camera.lookAt(car.x, car.y + 1.5, car.z - 14);
+  } else if (cameraMode === 1) {
+    camera.position.set(car.x, car.y + 1.65, car.z - 0.3);
+    camera.lookAt(car.x - Math.sin(car.heading) * 20, car.y + 1.4, car.z - 25);
+  } else {
+    camera.position.lerp(new THREE.Vector3(car.x + 14, car.y + 11, car.z + 12), 0.08);
+    camera.lookAt(car.x, car.y + 1, car.z - 18);
+  }
+
+  document.getElementById("hud-speed").textContent = speedKmh;
+  document.getElementById("hud-dist").textContent = distKm.toFixed(2);
+  document.getElementById("hud-time").textContent = runTime.toFixed(1);
+  document.getElementById("hud-points").textContent = user.points + " P";
+
+  renderer.render(scene, camera);
+}
+
+/* =========================================================
+   7. UI / 모달 / 랭킹
+========================================================= */
+function updateHUD() { document.getElementById("hud-points").textContent = user.points + " P"; }
+
+function showToast(msg) {
+  const t = document.getElementById("toast");
+  t.textContent = msg;
+  t.classList.add("show");
+  clearTimeout(window._toastTimer);
+  window._toastTimer = setTimeout(() => t.classList.remove("show"), 2600);
+}
+
+function openModal(id) {
+  if (id === "world-modal") renderWorldModal();
+  if (id === "garage-modal") renderGarageModal();
+  if (id === "mission-modal") renderMissionModal();
+  if (id === "rank-modal") { initRankSelect(); loadLeaderboard(); }
+  document.getElementById(id).classList.add("open");
+}
+function closeModal(id) { document.getElementById(id).classList.remove("open"); }
+
+function renderWorldModal() {
+  document.getElementById("location-grid").innerHTML = Object.entries(LOCATIONS).map(([k, v]) => `
+    <button class="card-btn ${currentLoc === k ? 'selected' : ''}" onclick="selectLocation('${k}')">
+      <h4>${v.icon} ${v.name}</h4><p>${v.desc}</p>
+    </button>`).join("");
+
+  document.getElementById("season-grid").innerHTML = Object.entries(SEASONS).map(([k, v]) => `
+    <button class="card-btn ${currentSeason === k ? 'selected' : ''}" style="text-align:center;" onclick="selectSeason('${k}')">
+      <div style="font-size:20px">${v.icon}</div><div style="font-size:12px;font-weight:700">${v.name}</div>
+    </button>`).join("");
+}
+
+function selectLocation(k) { currentLoc = k; resetRun(); renderWorldModal(); showToast(`${LOCATIONS[k].icon} ${LOCATIONS[k].name} 코스로 이동!`); }
+function selectSeason(k) { currentSeason = k; rebuildScenery(); renderWorldModal(); showToast(`${SEASONS[k].icon} ${SEASONS[k].name} 풍경으로 변경!`); }
+
+function renderGarageModal() {
+  document.getElementById("garage-pts").textContent = user.points;
+  document.getElementById("car-model-grid").innerHTML = Object.entries(CAR_MODELS).map(([k, c]) => {
+    const owned = user.unlocked_cars.includes(k), active = user.current_car === k;
+    return `
+      <button class="card-btn ${active ? 'selected' : ''}" onclick="buyOrEquipCar('${k}')">
+        <h4>${c.name} ${active ? '✅' : ''}</h4><p>${c.desc}</p>
+        <p style="color:#fbbf24;margin-top:4px;font-weight:700">${owned ? (active ? '장착 중' : '보유함 (선택)') : c.price + ' P'}</p>
+      </button>`;
+  }).join("");
+
+  document.getElementById("color-grid").innerHTML = COLORS.map(hex => `
+    <div class="color-dot ${user.car_color === hex ? 'selected' : ''}" style="background:${hex}" onclick="setColor('${hex}')"></div>`).join("");
+
+  const decos = [{ key: "spoiler", name: "스포일러" }, { key: "neon", name: "하부 네온" }, { key: "stripe", name: "스트라이프" }];
+  document.getElementById("deco-grid").innerHTML = decos.map(d => `
+    <button class="card-btn ${user.decorations[d.key] ? 'selected' : ''}" style="text-align:center;" onclick="toggleDeco('${d.key}')">
+      <h4>${d.name}</h4><p>${user.decorations[d.key] ? '장착됨' : '150 P'}</p>
+    </button>`).join("");
+
+  const upgs = [{ key: "speed", name: "최고 속도" }, { key: "accel", name: "가속력" }, { key: "handling", name: "핸들링" }];
+  document.getElementById("upgrade-list").innerHTML = upgs.map(u => {
+    const lv = user.upgrades[u.key], cost = lv * 120;
+    return `
+      <div class="list-item">
+        <div><strong>${u.name}</strong> <span class="badge">Lv.${lv} / 10</span></div>
+        <button class="hud-btn" ${lv >= 10 ? 'disabled' : ''} onclick="upgradeStat('${u.key}', ${cost})">
+          ${lv >= 10 ? 'MAX' : `강화 (${cost} P)`}
+        </button>
+      </div>`;
+  }).join("");
+}
+
+function buyOrEquipCar(k) {
+  if (user.unlocked_cars.includes(k)) { user.current_car = k; }
+  else {
+    const price = CAR_MODELS[k].price;
+    if (user.points < price) return showToast("포인트가 부족합니다!");
+    user.points -= price; user.unlocked_cars.push(k); user.current_car = k;
+    showToast(`🚗 ${CAR_MODELS[k].name} 구매 완료!`);
+  }
+  rebuildCarMesh(); saveUserData(); renderGarageModal(); updateHUD();
+}
+function setColor(hex) { user.car_color = hex; rebuildCarMesh(); saveUserData(); renderGarageModal(); }
+function toggleDeco(key) {
+  if (!user.decorations[key]) {
+    if (user.points < 150) return showToast("포인트가 부족합니다! (150 P 필요)");
+    user.points -= 150; user.decorations[key] = true; showToast("✨ 꾸미기 장착 완료!");
+  } else { user.decorations[key] = false; }
+  rebuildCarMesh(); saveUserData(); renderGarageModal(); updateHUD();
+}
+function upgradeStat(key, cost) {
+  if (user.upgrades[key] >= 10) return;
+  if (user.points < cost) return showToast("포인트가 부족합니다!");
+  user.points -= cost; user.upgrades[key]++; showToast("⚡ 성능 업그레이드 완료!");
+  saveUserData(); renderGarageModal(); updateHUD();
+}
+
+function renderMissionModal() {
+  document.getElementById("mission-list").innerHTML = MISSIONS.map(m => {
+    const done = user.completed_missions.includes(m.id);
+    return `
+      <div class="list-item">
+        <div><strong>${m.title}</strong><div style="font-size:11px;color:#94a3b8">${m.desc}</div></div>
+        <span class="badge ${done ? 'done' : ''}">${done ? '완료 ✓' : '+' + m.reward + ' P'}</span>
+      </div>`;
+  }).join("");
+}
+
+function initRankSelect() {
+  const sel = document.getElementById("rank-loc");
+  if (!sel.options.length) {
+    sel.innerHTML = Object.entries(LOCATIONS).map(([k, v]) => `<option value="${k}">${v.icon} ${v.name}</option>`).join("");
+  }
+  sel.value = currentLoc;
+}
+
+async function loadLeaderboard() {
+  const loc = document.getElementById("rank-loc").value;
+  const dist = Number(document.getElementById("rank-dist").value);
+  const box = document.getElementById("rank-list");
+  box.innerHTML = "불러오는 중...";
+
+  let rows = [];
+  if (isOnline) {
+    const { data, error } = await sb.from("drive_records")
+      .select("*").eq("location", loc).eq("distance_km", dist)
+      .order("time_sec", { ascending: true }).limit(20);
+    if (error) { box.innerHTML = "랭킹 불러오기 실패"; return; }
+    rows = data || [];
+  } else {
+    const all = JSON.parse(localStorage.getItem("hdrive_records") || "[]");
+    rows = all.filter(r => r.location === loc && r.distance_km === dist).sort((a, b) => a.time_sec - b.time_sec).slice(0, 20);
+  }
+
+  if (!rows.length) {
+    box.innerHTML = `<div style="text-align:center;padding:24px;color:#94a3b8;">아직 기록이 없습니다. 첫 번째 기록의 주인공이 되어보세요!</div>`;
+    return;
+  }
+  box.innerHTML = rows.map((r, i) => `
+    <div class="list-item">
+      <div><strong>#${i + 1} ${r.username}</strong> <span style="font-size:11px;color:#94a3b8">(${r.car_model})</span></div>
+      <div style="font-weight:800;color:#38bdf8">${Number(r.time_sec).toFixed(2)} 초</div>
+    </div>`).join("");
+}
+
+/* =========================================================
+   8. 모바일 터치 & PC 키보드 입력 바인딩
+========================================================= */
+function bindControl(btnId, keyName) {
+  const el = document.getElementById(btnId);
+  const on = e => { e.preventDefault(); input[keyName] = true; el.classList.add("pressed"); };
+  const off = e => { e.preventDefault(); input[keyName] = false; el.classList.remove("pressed"); };
+  el.addEventListener("pointerdown", on);
+  el.addEventListener("pointerup", off);
+  el.addEventListener("pointerleave", off);
+  el.addEventListener("pointercancel", off);
+}
+bindControl("btn-left", "left");
+bindControl("btn-right", "right");
+bindControl("btn-gas", "gas");
+bindControl("btn-brake", "brake");
+
+window.addEventListener("keydown", e => {
+  if (e.code === "ArrowLeft" || e.code === "KeyA") input.left = true;
+  if (e.code === "ArrowRight" || e.code === "KeyD") input.right = true;
+  if (e.code === "ArrowUp" || e.code === "KeyW") input.gas = true;
+  if (e.code === "ArrowDown" || e.code === "KeyS" || e.code === "Space") input.brake = true;
+  if (e.code === "KeyP") toggleAutopilot();
+  if (e.code === "KeyC") cycleCamera();
+});
+window.addEventListener("keyup", e => {
+  if (e.code === "ArrowLeft" || e.code === "KeyA") input.left = false;
+  if (e.code === "ArrowRight" || e.code === "KeyD") input.right = false;
+  if (e.code === "ArrowUp" || e.code === "KeyW") input.gas = false;
+  if (e.code === "ArrowDown" || e.code === "KeyS" || e.code === "Space") input.brake = false;
+});
+window.addEventListener("resize", () => {
+  camera.aspect = window.innerWidth / window.innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(window.innerWidth, window.innerHeight);
+});
+
+rebuildCarMesh();
+rebuildScenery();
+requestAnimationFrame(animate);
+</script>
+</body>
+</html>
